@@ -34,10 +34,20 @@
             </ul>
         </div>
 
-        <button onclick="launchGame()"
-                class="button-primary">
-            Start Game
-        </button>
+        <div style="display:grid; gap:1rem;">
+            <button onclick="launchGame('GRID')"
+                    class="button-primary">
+                Start Game
+            </button>
+            <button onclick="launchGame('LIST')"
+                    class="button-secondary">
+                Scavenger Hunt
+            </button>
+            <button onclick="launchGame('CARD')"
+                    class="button-secondary">
+                Card Deck Shuffle
+            </button>
+        </div>
     </div>
 </div>
 
@@ -57,7 +67,7 @@
         </header>
 
         <!-- hint -->
-        <p class="text-center hint-note text-sm py-3 px-4 mx-3">
+        <p id="modeHint" class="text-center hint-note text-sm py-3 px-4 mx-3">
             Tap a square when you find someone who matches it.
         </p>
 
@@ -68,14 +78,54 @@
             &#127881; BINGO! You got a line!
         </div>
 
+        <div id="listStatus" class="glass-panel p-4 mx-3 mb-4" style="display:none">
+            <div class="flex items-center justify-between gap-4">
+                <div>
+                    <h2 class="text-lg font-semibold text-surface-title mb-1">Scavenger Hunt</h2>
+                    <p class="surface-copy text-sm">Check off each prompt as you meet someone.</p>
+                </div>
+                <div class="text-right">
+                    <p class="text-sm text-surface-muted mb-1">Progress</p>
+                    <p id="progressLabel" class="text-base font-semibold text-surface-title">0 / 24</p>
+                </div>
+            </div>
+            <div class="progress-shell">
+                <div id="progressFill" class="progress-fill"></div>
+            </div>
+        </div>
+
         <!-- the 5×5 grid -->
-        <div class="flex-1 flex items-center justify-center p-3">
+        <div id="gridView" class="flex-1 flex items-center justify-center p-3">
             <div class="grid-shell w-full max-w-xl mx-auto">
                 <div id="gridContainer"
                      class="grid grid-cols-5 gap-3 w-full aspect-square">
                     <!-- tiles injected by JS -->
                 </div>
             </div>
+        </div>
+
+        <div id="listView" class="flex-1 flex flex-col items-center justify-start p-3" style="display:none">
+            <div id="listContainer" class="glass-panel p-4 mx-3 w-full max-w-2xl overflow-y-auto" style="max-height: 640px;">
+                <!-- list rows injected by JS -->
+            </div>
+        </div>
+
+        <div id="cardView" class="flex-1 flex flex-col items-center justify-center p-3" style="display:none">
+            <div class="glass-panel card-stage p-8 mb-6 w-full max-w-lg">
+                <div id="cardContainer" class="card-shell">
+                    <div class="card-face card-back" id="cardBack">
+                        <div class="card-title">Card Deck Shuffle</div>
+                        <div class="card-copy">Tap the deck to draw a new question.</div>
+                    </div>
+                    <div class="card-face card-front" id="cardFront">
+                        <div class="card-title">Your question</div>
+                        <div id="cardPrompt" class="card-copy"></div>
+                    </div>
+                </div>
+            </div>
+            <button id="drawButton" onclick="drawCard()" class="button-primary">
+                Draw a card
+            </button>
         </div>
     </div>
 </div>
@@ -104,83 +154,178 @@
 (function () {
     "use strict";
 
-    var SIDE = 5;
-    var TOTAL_CELLS = SIDE * SIDE;
-    var PERSIST_KEY = "socops-bingo-snapshot";
+    const SIDE = 5;
+    const TOTAL_CELLS = SIDE * SIDE;
+    const PERSIST_KEY = "socops-bingo-snapshot";
 
     /* ── state ────────────────────────────────────────────────── */
-    var liveTiles   = [];          /* Array of BingoCell objects  */
-    var streakFound = null;        /* WinningStreak or null       */
-    var modalShown  = false;
-    var currentPhase = "LOBBY";    /* LOBBY | ACTIVE | VICTORY    */
+    let liveTiles = [];
+    let streakFound = null;
+    let modalShown = false;
+    let currentPhase = "LOBBY";
+    let currentMode = "GRID";
+    let currentCardText = "";
+    let cardLoading = false;
 
     /* ── DOM refs ─────────────────────────────────────────────── */
-    var lobbyDiv   = document.getElementById("lobbyView");
-    var activeDiv  = document.getElementById("activeView");
-    var gridDiv    = document.getElementById("gridContainer");
-    var bannerDiv  = document.getElementById("bingoBanner");
-    var overlayDiv = document.getElementById("victoryOverlay");
+    const lobbyDiv = document.getElementById("lobbyView");
+    const activeDiv = document.getElementById("activeView");
+    const gridDiv = document.getElementById("gridContainer");
+    const bannerDiv = document.getElementById("bingoBanner");
+    const overlayDiv = document.getElementById("victoryOverlay");
+    const gridView = document.getElementById("gridView");
+    const listView = document.getElementById("listView");
+    const listContainer = document.getElementById("listContainer");
+    const modeHint = document.getElementById("modeHint");
+    const progressFill = document.getElementById("progressFill");
+    const progressLabel = document.getElementById("progressLabel");
+    const listStatus = document.getElementById("listStatus");
+    const cardView = document.getElementById("cardView");
+    const cardContainer = document.getElementById("cardContainer");
+    const cardBack = document.getElementById("cardBack");
+    const cardFront = document.getElementById("cardFront");
+    const cardPromptText = document.getElementById("cardPrompt");
+    const drawButton = document.getElementById("drawButton");
+
+    cardContainer.addEventListener("click", drawCard);
 
     /* ── phase switching ──────────────────────────────────────── */
     function showPhase(phase) {
         currentPhase = phase;
-        lobbyDiv.style.display   = (phase === "LOBBY") ? "" : "none";
-        activeDiv.style.display  = (phase !== "LOBBY") ? "" : "none";
-        bannerDiv.style.display  = (streakFound)       ? "" : "none";
-        overlayDiv.style.display = (modalShown)        ? "" : "none";
+        lobbyDiv.style.display = phase === "LOBBY" ? "" : "none";
+        activeDiv.style.display = phase !== "LOBBY" ? "" : "none";
+        bannerDiv.style.display = streakFound ? "" : "none";
+        overlayDiv.style.display = modalShown ? "" : "none";
+    }
+
+    function renderActiveView() {
+        if (currentMode === "LIST") {
+            paintList();
+        } else if (currentMode === "CARD") {
+            paintCard();
+        } else {
+            paintGrid();
+        }
+    }
+
+    function paintCard() {
+        modeHint.textContent = "Tap the deck to get a random icebreaker question.";
+        gridView.style.display = "none";
+        listView.style.display = "none";
+        listStatus.style.display = "none";
+        cardView.style.display = "flex";
+
+        if (!currentCardText) {
+            cardContainer.classList.remove("is-flipped");
+            cardPromptText.textContent = "";
+            cardBack.querySelector(".card-title").textContent = "Card Deck Shuffle";
+            cardBack.querySelector(".card-copy").textContent = "Tap the deck to draw a new question.";
+            drawButton.textContent = "Draw a card";
+        } else {
+            cardContainer.classList.add("is-flipped");
+            cardPromptText.textContent = currentCardText;
+            drawButton.textContent = "Draw another card";
+        }
     }
 
     /* ── board rendering ──────────────────────────────────────── */
     function paintGrid() {
+        cardView.style.display = "none";
+        modeHint.textContent = "Tap a square when you find someone who matches it.";
+        gridView.style.display = "";
+        listView.style.display = "none";
+        cardView.style.display = "none";
+        listStatus.style.display = "none";
         gridDiv.innerHTML = "";
-        var winIds = streakFound ? gatherStreakIds(streakFound) : {};
 
-        for (var t = 0; t < liveTiles.length; t++) {
-            var tile = liveTiles[t];
-            var btn = document.createElement("button");
+        const winIds = streakFound ? gatherStreakIds(streakFound) : {};
 
-            /* base styling identical to the original Blazor BingoSquare */
-            var base = "relative flex items-center justify-center p-1 text-center " +
-                       "border rounded transition-all duration-150 " +
-                       "select-none min-h-[60px] text-xs leading-tight tile-card";
+        liveTiles.forEach((tile) => {
+            const btn = document.createElement("button");
+            const base = "relative flex items-center justify-center p-1 text-center " +
+                         "border rounded transition-all duration-150 " +
+                         "select-none min-h-[60px] text-xs leading-tight tile-card";
 
-            var state;
-            if (tile.selected) {
-                state = winIds[tile.id]
+            const state = tile.selected
+                ? winIds[tile.id]
                     ? "tile-win"
-                    : "tile-selected";
-            } else {
-                state = "";
-            }
+                    : "tile-selected"
+                : "";
 
-            var extra = tile.freeCell ? " tile-free text-xs font-bold" : "";
-            btn.className = base + " " + state + extra;
-
-            if (tile.freeCell) { btn.disabled = true; }
+            const extra = tile.freeCell ? " tile-free text-xs font-bold" : "";
+            btn.className = `${base} ${state}${extra}`;
+            btn.disabled = tile.freeCell;
             btn.setAttribute("aria-pressed", String(tile.selected));
             btn.setAttribute("aria-label", tile.freeCell ? "Free space" : tile.prompt);
 
-            /* inner label */
-            var labelSpan = document.createElement("span");
+            const labelSpan = document.createElement("span");
             labelSpan.className = "wrap-break-word hyphens-auto";
             labelSpan.textContent = tile.prompt;
             btn.appendChild(labelSpan);
 
-            /* check-mark for marked non-free tiles */
             if (tile.selected && !tile.freeCell) {
-                var tick = document.createElement("span");
+                const tick = document.createElement("span");
                 tick.className = "absolute top-0.5 right-0.5 text-accent text-xs";
                 tick.textContent = "\u2713";
                 btn.appendChild(tick);
             }
 
-            /* click handler (closure over tile id) */
-            btn.addEventListener("click", (function (cid) {
-                return function () { onTileTapped(cid); };
-            })(tile.id));
-
+            btn.addEventListener("click", () => onTileTapped(tile.id));
             gridDiv.appendChild(btn);
-        }
+        });
+    }
+
+    function paintList() {
+        modeHint.textContent = "Check the boxes as you meet someone.";
+        gridView.style.display = "none";
+        listView.style.display = "flex";
+        cardView.style.display = "none";
+        listStatus.style.display = "";
+        listContainer.innerHTML = "";
+
+        let selectedCount = 0;
+        let totalCount = 0;
+
+        liveTiles.forEach((tile) => {
+            const row = document.createElement("label");
+            row.className = "list-row";
+
+            const checkbox = document.createElement("input");
+            checkbox.type = "checkbox";
+            checkbox.checked = Boolean(tile.selected);
+            checkbox.disabled = tile.freeCell;
+            checkbox.addEventListener("change", () => onTileTapped(tile.id));
+
+            const text = document.createElement("span");
+            text.className = "list-label wrap-break-word";
+            text.textContent = tile.prompt;
+            if (tile.freeCell) {
+                text.style.opacity = "0.8";
+            }
+
+            if (tile.selected && !tile.freeCell) {
+                row.classList.add("list-row-checked");
+            }
+
+            row.appendChild(checkbox);
+            row.appendChild(text);
+            listContainer.appendChild(row);
+
+            if (!tile.freeCell) {
+                totalCount += 1;
+                if (tile.selected) {
+                    selectedCount += 1;
+                }
+            }
+        });
+
+        updateProgress(selectedCount, totalCount);
+    }
+
+    function updateProgress(selectedCount, totalCount) {
+        const percent = totalCount ? Math.round((selectedCount / totalCount) * 100) : 0;
+        progressFill.style.width = `${percent}%`;
+        progressLabel.textContent = `${selectedCount} / ${totalCount}`;
     }
 
     /* ── tile tap logic ───────────────────────────────────────── */
@@ -188,22 +333,53 @@
         liveTiles = flipTile(liveTiles, cellId);
 
         if (!streakFound) {
-            var detected = scanForStreak(liveTiles);
+            const detected = scanForStreak(liveTiles);
             if (detected) {
                 streakFound = detected;
                 currentPhase = "VICTORY";
                 modalShown = true;
             }
         }
+
         persistSnapshot();
-        paintGrid();
-        bannerDiv.style.display  = streakFound ? "" : "none";
-        overlayDiv.style.display = modalShown  ? "" : "none";
+        renderActiveView();
+        bannerDiv.style.display = streakFound ? "" : "none";
+        overlayDiv.style.display = modalShown ? "" : "none";
+    }
+
+    function drawCard() {
+        if (cardLoading) {
+            return;
+        }
+
+        cardLoading = true;
+        drawButton.disabled = true;
+        cardBack.querySelector(".card-copy").textContent = "Shuffling the deck...";
+        cardContainer.classList.remove("is-flipped");
+
+        fetch("/api/cards/random-question")
+            .then(function (resp) { return resp.text(); })
+            .then(function (question) {
+                currentCardText = question;
+                cardPromptText.textContent = question;
+                window.requestAnimationFrame(function () {
+                    cardContainer.classList.add("is-flipped");
+                });
+            })
+            .catch(function () {
+                cardBack.querySelector(".card-copy").textContent = "Something went wrong. Try again.";
+            })
+            .finally(function () {
+                cardLoading = false;
+                drawButton.disabled = false;
+                drawButton.textContent = "Draw another card";
+                persistSnapshot();
+            });
     }
 
     /* ── board manipulation (mirrors BoardAssembler.java) ─────── */
     function flipTile(board, cellId) {
-        return board.map(function (c) {
+        return board.map((c) => {
             if (c.id === cellId && !c.freeCell) {
                 return { id: c.id, prompt: c.prompt, selected: !c.selected, freeCell: false };
             }
@@ -213,21 +389,21 @@
 
     /* ── victory scanning (mirrors detectWinningStreak) ───────── */
     function scanForStreak(board) {
-        var r, c, positions, i;
+        let positions;
 
         /* rows */
-        for (r = 0; r < SIDE; r++) {
+        for (let r = 0; r < SIDE; r++) {
             positions = [];
-            for (c = 0; c < SIDE; c++) { positions.push(r * SIDE + c); }
+            for (let c = 0; c < SIDE; c++) { positions.push(r * SIDE + c); }
             if (lineComplete(board, positions)) {
                 return { direction: "row", index: r, cellPositions: positions };
             }
         }
 
         /* columns */
-        for (c = 0; c < SIDE; c++) {
+        for (let c = 0; c < SIDE; c++) {
             positions = [];
-            for (r = 0; r < SIDE; r++) { positions.push(r * SIDE + c); }
+            for (let r = 0; r < SIDE; r++) { positions.push(r * SIDE + c); }
             if (lineComplete(board, positions)) {
                 return { direction: "column", index: c, cellPositions: positions };
             }
@@ -235,14 +411,14 @@
 
         /* main diagonal */
         positions = [];
-        for (i = 0; i < SIDE; i++) { positions.push(i * SIDE + i); }
+        for (let i = 0; i < SIDE; i++) { positions.push(i * SIDE + i); }
         if (lineComplete(board, positions)) {
             return { direction: "diagonal", index: 0, cellPositions: positions };
         }
 
         /* anti diagonal */
         positions = [];
-        for (i = 0; i < SIDE; i++) { positions.push(i * SIDE + (SIDE - 1 - i)); }
+        for (let i = 0; i < SIDE; i++) { positions.push(i * SIDE + (SIDE - 1 - i)); }
         if (lineComplete(board, positions)) {
             return { direction: "diagonal", index: 1, cellPositions: positions };
         }
@@ -268,11 +444,14 @@
     /* ── localStorage persistence ─────────────────────────────── */
     function persistSnapshot() {
         try {
-            var blob = JSON.stringify({
+            const blob = JSON.stringify({
                 phase: currentPhase,
+                mode: currentMode,
                 tiles: liveTiles,
                 streak: streakFound,
-                modal: modalShown
+                modal: modalShown,
+                card: currentCardText,
+                cardRevealed: currentCardText ? true : false
             });
             localStorage.setItem(PERSIST_KEY, blob);
         } catch (_) { /* storage full or unavailable */ }
@@ -280,37 +459,71 @@
 
     function restoreSnapshot() {
         try {
-            var raw = localStorage.getItem(PERSIST_KEY);
+            const raw = localStorage.getItem(PERSIST_KEY);
             if (!raw) { return false; }
-            var snap = JSON.parse(raw);
+            const snap = JSON.parse(raw);
             if (!snap.tiles || snap.tiles.length !== TOTAL_CELLS) { return false; }
             liveTiles   = snap.tiles;
             streakFound = snap.streak || null;
             modalShown  = !!snap.modal;
             currentPhase = snap.phase || "ACTIVE";
+            currentMode  = snap.mode === "LIST" ? "LIST" : snap.mode === "CARD" ? "CARD" : "GRID";
+            currentCardText = snap.card || "";
+            if (snap.cardRevealed && currentCardText) {
+                cardContainer?.classList?.add("is-flipped");
+                cardPromptText.textContent = currentCardText;
+            }
             return currentPhase !== "LOBBY";
         } catch (_) { return false; }
     }
 
     /* ── public API (called from onclick attrs) ───────────────── */
-    window.launchGame = function () {
-        fetch("/api/bingo/fresh-board")
-            .then(function (resp) { return resp.json(); })
-            .then(function (cells) {
-                liveTiles   = cells;
-                streakFound = null;
-                modalShown  = false;
-                currentPhase = "ACTIVE";
-                persistSnapshot();
-                paintGrid();
-                showPhase("ACTIVE");
-            });
+    window.launchGame = function (mode) {
+        if (mode === "LIST") {
+            currentMode = "LIST";
+            fetch("/api/bingo/fresh-board")
+                .then(function (resp) { return resp.json(); })
+                .then(function (cells) {
+                    liveTiles = cells;
+                    streakFound = null;
+                    modalShown = false;
+                    currentCardText = "";
+                    currentPhase = "ACTIVE";
+                    persistSnapshot();
+                    renderActiveView();
+                    showPhase("ACTIVE");
+                });
+        } else if (mode === "CARD") {
+            currentMode = "CARD";
+            liveTiles = [];
+            streakFound = null;
+            modalShown = false;
+            currentCardText = "";
+            currentPhase = "ACTIVE";
+            persistSnapshot();
+            renderActiveView();
+            showPhase("ACTIVE");
+        } else {
+            currentMode = "GRID";
+            fetch("/api/bingo/fresh-board")
+                .then(function (resp) { return resp.json(); })
+                .then(function (cells) {
+                    liveTiles = cells;
+                    streakFound = null;
+                    modalShown = false;
+                    currentCardText = "";
+                    currentPhase = "ACTIVE";
+                    persistSnapshot();
+                    renderActiveView();
+                    showPhase("ACTIVE");
+                });
+        }
     };
 
     window.retreatToLobby = function () {
-        liveTiles   = [];
+        liveTiles = [];
         streakFound = null;
-        modalShown  = false;
+        modalShown = false;
         currentPhase = "LOBBY";
         persistSnapshot();
         showPhase("LOBBY");
@@ -324,7 +537,7 @@
 
     /* ── boot ─────────────────────────────────────────────────── */
     if (restoreSnapshot()) {
-        paintGrid();
+        renderActiveView();
         showPhase(currentPhase);
     } else {
         showPhase("LOBBY");
